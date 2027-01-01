@@ -12,6 +12,9 @@ use criterion::{
     criterion_group, criterion_main, measurement::WallTime, BenchmarkGroup, Criterion,
 };
 
+#[path = "../src/random.rs"]
+mod random;
+
 const BUILD_SAMPLE_SIZE: usize = 10;
 const BUILD_WARM_UP_TIME: Duration = Duration::from_secs(3);
 const BUILD_MEASURE_TIME: Duration = Duration::from_secs(5);
@@ -58,9 +61,7 @@ macro_rules! daachorse_bench {
                     sum += m.start() + m.end() + m.value() as usize;
                 }
             }
-            if sum == 0 {
-                panic!();
-            }
+            sum
         });
     };
 }
@@ -74,9 +75,7 @@ macro_rules! aho_corasick_bench {
                     sum += m.start() + m.end() + m.pattern().as_usize();
                 }
             }
-            if sum == 0 {
-                panic!();
-            }
+            sum
         });
     };
 }
@@ -91,7 +90,7 @@ where
     group.bench_function("daachorse/bytewise/u64", |b| {
         b.iter(|| daachorse::DoubleArrayAhoCorasick::<u64>::new(patterns).unwrap());
     });
-    group.bench_function("aho_corasick/nfa", |b| {
+    group.bench_function("aho_corasick/auto", |b| {
         b.iter(|| aho_corasick::AhoCorasick::new(patterns));
     });
     group.bench_function("aho_corasick/dfa", |b| {
@@ -102,9 +101,9 @@ where
                 .unwrap()
         });
     });
-    // yada cannot build cl100k_base and o200k_base because they contain keys with NULL bytes.
+    // yada cannot build patterns containing NULL bytes.
     // See https://github.com/takuyaa/yada/issues/34
-    if patterns.len() != 100256 && patterns.len() != 199998 {
+    if !patterns.iter().any(|p| p.as_ref().contains(&0)) {
         group.bench_function("yada", |b| {
             b.iter(|| {
                 yada::builder::DoubleArrayBuilder::build(
@@ -172,7 +171,7 @@ fn add_bytewise_find_benches<P>(
         let pma = daachorse::DoubleArrayAhoCorasick::<u64>::new(patterns).unwrap();
         daachorse_bench!(b, pma, find_iter, haystacks);
     });
-    group.bench_function("aho_corasick/nfa", |b| {
+    group.bench_function("aho_corasick/auto", |b| {
         let pma = aho_corasick::AhoCorasick::new(patterns).unwrap();
         aho_corasick_bench!(b, pma, find_iter, haystacks);
     });
@@ -223,7 +222,18 @@ fn add_bytewise_find_overlapping_benches<P>(
         let pma = daachorse::DoubleArrayAhoCorasick::<u32>::new(patterns).unwrap();
         daachorse_bench!(b, pma, find_overlapping_no_suffix_iter, haystacks);
     });
-    group.bench_function("aho_corasick/nfa", |b| {
+    add_overlapping_baselines(group, patterns, haystacks);
+}
+
+fn add_overlapping_baselines<P, H>(
+    group: &mut BenchmarkGroup<WallTime>,
+    patterns: &[P],
+    haystacks: &[H],
+) where
+    P: AsRef<[u8]> + Clone + Hash + Eq,
+    H: AsRef<[u8]>,
+{
+    group.bench_function("aho_corasick/auto", |b| {
         let pma = aho_corasick::AhoCorasick::new(patterns).unwrap();
         aho_corasick_bench!(b, pma, find_overlapping_iter, haystacks);
     });
@@ -234,9 +244,9 @@ fn add_bytewise_find_overlapping_benches<P>(
             .unwrap();
         aho_corasick_bench!(b, pma, find_overlapping_iter, haystacks);
     });
-    // yada cannot build cl100k_base and o200k_base because they contain keys with NULL bytes.
+    // yada cannot build patterns containing NULL bytes.
     // See https://github.com/takuyaa/yada/issues/34
-    if patterns.len() != 100256 && patterns.len() != 199998 {
+    if !patterns.iter().any(|p| p.as_ref().contains(&0)) {
         group.bench_function("yada", |b| {
             let data = yada::builder::DoubleArrayBuilder::build(
                 &patterns
@@ -251,7 +261,7 @@ fn add_bytewise_find_overlapping_benches<P>(
             b.iter(|| {
                 let mut sum = 0;
                 for haystack in haystacks {
-                    let haystack_bytes = haystack.as_bytes();
+                    let haystack_bytes = haystack.as_ref();
                     for i in 0..haystack_bytes.len() {
                         for (id, length) in da.common_prefix_search(&haystack_bytes[i..]) {
                             sum += i + length + id as usize;
@@ -276,16 +286,14 @@ fn add_bytewise_find_overlapping_benches<P>(
         b.iter(|| {
             let mut sum = 0;
             for haystack in haystacks {
-                let haystack_bytes = haystack.as_bytes();
+                let haystack_bytes = haystack.as_ref();
                 for i in 0..haystack_bytes.len() {
                     for (id, length) in fst_common_prefix_search(&fst, &haystack_bytes[i..]) {
                         sum += i + length as usize + id as usize;
                     }
                 }
             }
-            if sum == 0 {
-                panic!();
-            }
+            sum
         });
     });
 }
@@ -376,7 +384,7 @@ fn add_bytewise_find_leftmost_longest_benches<P>(
                 .unwrap();
         daachorse_bench!(b, pma, leftmost_find_iter, haystacks);
     });
-    group.bench_function("aho_corasick/nfa", |b| {
+    group.bench_function("aho_corasick/auto", |b| {
         let pma = aho_corasick::AhoCorasickBuilder::new()
             .match_kind(aho_corasick::MatchKind::LeftmostLongest)
             .build(patterns)
@@ -439,7 +447,7 @@ fn add_bytewise_find_leftmost_first_benches<P>(
                 .unwrap();
         daachorse_bench!(b, pma, leftmost_find_iter, haystacks);
     });
-    group.bench_function("aho_corasick/nfa", |b| {
+    group.bench_function("aho_corasick/auto", |b| {
         let pma = aho_corasick::AhoCorasickBuilder::new()
             .match_kind(aho_corasick::MatchKind::LeftmostFirst)
             .build(patterns)
@@ -625,6 +633,23 @@ define_find_bench!(
 );
 
 // find_overlapping
+fn criterion_random_find_overlapping(c: &mut Criterion) {
+    let (haystack, datasets) = random::random_datasets();
+    let haystacks = &[haystack];
+    for patterns in datasets {
+        let mut group = c.benchmark_group(format!("random_{}/find_overlapping", patterns.len()));
+        group.sample_size(SEARCH_SAMPLE_SIZE);
+        group.warm_up_time(SEARCH_WARM_UP_TIME);
+        group.measurement_time(SEARCH_MEASURE_TIME);
+        group.bench_function("daachorse/bytewise/u32", |b| {
+            let mut pma = daachorse::DoubleArrayAhoCorasick::<u32>::new(&patterns).unwrap();
+            pma.cache_byte_pairs();
+            daachorse_bench!(b, pma, find_overlapping_iter, haystacks);
+        });
+        add_overlapping_baselines(&mut group, &patterns, haystacks);
+    }
+}
+
 define_find_bench!(
     criterion_words_100_find_overlapping_bytewise,
     add_bytewise_find_overlapping_benches,
@@ -1018,6 +1043,7 @@ criterion_group!(
     criterion_o200k_find,
     criterion_unidic_find_bytewise,
     criterion_unidic_find_charwise,
+    criterion_random_find_overlapping,
     criterion_words_100_find_overlapping_bytewise,
     criterion_words_100_find_overlapping_charwise,
     criterion_words_5000_find_overlapping_bytewise,

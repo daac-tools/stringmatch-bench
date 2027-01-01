@@ -36,6 +36,18 @@ You can also measure build and search times with [`criterion.rs`](https://github
 $ cargo bench
 ```
 
+To benchmark overlapping matches on random bytes and measure index sizes, run:
+
+```
+$ cargo bench --bench search -- random_
+$ cargo run --release --bin measure -- --random
+```
+
+These benchmarks use 1,000, 5,000, 20,000 and 200,000 patterns of 4 to 12 bytes
+and a 256 KiB haystack generated with a fixed seed. Only the random benchmarks
+enable daachorse's `cache_byte_pairs()`. The cache is built before timing and
+included in the memory measurements.
+
 ### Python
 
 Directory `python` provides benchmarks for the following libraries:
