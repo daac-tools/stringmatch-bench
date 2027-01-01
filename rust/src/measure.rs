@@ -6,11 +6,17 @@ use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
 use clap::Parser;
 
+mod random;
+
 #[derive(Parser, Debug)]
 #[clap(name = "bench", about = "A program to measure the performance.")]
 struct Args {
-    #[clap(short = 'k', long)]
-    keys_filename: String,
+    #[clap(short = 'k', long, required_unless_present = "random")]
+    keys_filename: Option<String>,
+
+    /// Measure the random byte patterns with the byte-pair cache enabled.
+    #[clap(long, conflicts_with_all = ["keys_filename", "base64"])]
+    random: bool,
 
     #[clap(short = 'b', long, default_value = "false")]
     base64: bool,
@@ -19,14 +25,24 @@ struct Args {
 fn main() {
     let args = Args::parse();
 
-    println!("keys_filename: {}", &args.keys_filename);
+    if args.random {
+        let (_, datasets) = random::random_datasets();
+        for keys in datasets {
+            println!("random_{}", keys.len());
+            measure(keys, None, true);
+        }
+        return;
+    }
+
+    let filename = args.keys_filename.unwrap();
+    println!("keys_filename: {}", filename);
 
     let (bin_keys, str_keys) = if args.base64 {
-        let mut keys = load_base64_file(&args.keys_filename);
+        let mut keys = load_base64_file(&filename);
         keys.sort_unstable();
         (keys, None)
     } else {
-        let mut str_keys = load_file(&args.keys_filename);
+        let mut str_keys = load_file(&filename);
         str_keys.sort_unstable();
         let bin_keys = str_keys
             .iter()
@@ -36,7 +52,10 @@ fn main() {
     };
 
     keys_stat(&bin_keys, str_keys.as_ref());
+    measure(bin_keys, str_keys, false);
+}
 
+fn measure(bin_keys: Vec<Vec<u8>>, str_keys: Option<Vec<String>>, cache_byte_pairs: bool) {
     if let Some(str_keys) = str_keys.as_ref() {
         println!("[crawdad/trie]");
         let trie = crawdad::Trie::from_keys(str_keys).unwrap();
@@ -78,7 +97,10 @@ fn main() {
 
     {
         println!("[daachorse/bytewise]");
-        let pma = daachorse::DoubleArrayAhoCorasick::<u64>::new(&bin_keys).unwrap();
+        let mut pma = daachorse::DoubleArrayAhoCorasick::<u32>::new(&bin_keys).unwrap();
+        if cache_byte_pairs {
+            pma.cache_byte_pairs();
+        }
         print_heap_bytes(pma.heap_bytes());
     }
 
@@ -89,7 +111,7 @@ fn main() {
     }
 
     {
-        println!("[aho-corasick/nfa]");
+        println!("[aho-corasick/auto]");
         let pma = aho_corasick::AhoCorasick::new(&bin_keys).unwrap();
         print_heap_bytes(pma.memory_usage());
     }
